@@ -1,0 +1,229 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Talebound Block Puzzle Solver (AI made)</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@500;600&family=IBM+Plex+Sans:wght@400;500&display=swap" rel="stylesheet">
+<style>
+/* layout: board on top as the result, piece counters below as the controls */
+:root{
+  --bg:#eef0ec; --panel:#ffffff; --board:#dfe3dc; --slot:#cfd5cb;
+  --ink:#1c2420; --muted:#5d6a62; --line:#c3cac0; --accent:#1f7a5c; --warn:#a8481c;
+  --pO:#d9a521; --pI:#2aa7bd; --pT:#a55ccf; --pL:#e07a2b; --pJ:#3f74d6; --pS:#3fa85a; --pZ:#d84a62;
+  --display:"Chakra Petch","Trebuchet MS",sans-serif;
+  --body:"IBM Plex Sans",system-ui,-apple-system,"Segoe UI",sans-serif;
+}
+@media (prefers-color-scheme: dark){
+  :root:not([data-theme="light"]){
+    color-scheme:dark;
+    --bg:#141a17; --panel:#1d2521; --board:#0f1412; --slot:#27312c;
+    --ink:#e7ede8; --muted:#97a59c; --line:#34403a; --accent:#5fd0a4; --warn:#f0946a;
+  }
+}
+:root[data-theme="dark"]{
+  color-scheme:dark;
+  --bg:#141a17; --panel:#1d2521; --board:#0f1412; --slot:#27312c;
+  --ink:#e7ede8; --muted:#97a59c; --line:#34403a; --accent:#5fd0a4; --warn:#f0946a;
+}
+*{box-sizing:border-box}
+html,body{margin:0}
+body{background:var(--bg);color:var(--ink);font-family:var(--body);font-size:16px;line-height:1.5}
+main{max-width:760px;margin:0 auto;padding:24px 16px 40px;display:flex;flex-direction:column;gap:20px}
+header{display:flex;flex-wrap:wrap;align-items:baseline;justify-content:space-between;gap:8px 16px}
+h1{font-family:var(--display);font-weight:600;font-size:26px;margin:0;text-wrap:balance}
+.status{font-family:var(--display);font-weight:500;font-size:16px;color:var(--muted);font-variant-numeric:tabular-nums}
+.status.ok{color:var(--accent)} .status.bad{color:var(--warn)}
+.boardwrap{background:var(--board);border:1px solid var(--line);border-radius:10px;padding:12px}
+#board{display:grid;width:100%;margin:0 auto}
+.cell{aspect-ratio:1;background:var(--slot);border:2px solid var(--board)}
+.bar{display:flex;flex-wrap:wrap;align-items:center;gap:12px 24px}
+.size{display:flex;align-items:center;gap:8px;color:var(--muted);font-size:14px}
+.size b{font-family:var(--display);font-weight:500;color:var(--ink);min-width:2ch;text-align:center;font-variant-numeric:tabular-nums}
+.spacer{flex:1}
+button{font:inherit;color:var(--ink);background:var(--panel);border:1px solid var(--line);border-radius:8px;cursor:pointer}
+button:hover:not(:disabled){border-color:var(--accent)}
+button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+button:disabled{opacity:.35;cursor:not-allowed}
+.step{width:32px;height:32px;font-size:18px;line-height:1;padding:0}
+.reset{padding:6px 14px;font-size:14px}
+#pieces{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:12px}
+.piece{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:12px;display:flex;flex-direction:column;align-items:center;gap:8px}
+.piece svg{height:54px;width:72px}
+.piece .name{font-size:13px;color:var(--muted);text-align:center}
+.piece .ctl{display:flex;align-items:center;gap:10px}
+.piece .n{font-family:var(--display);font-weight:600;font-size:22px;min-width:2ch;text-align:center;font-variant-numeric:tabular-nums}
+.piece .plus{width:44px;height:40px;font-size:22px;background:var(--accent);border-color:var(--accent);color:var(--panel)}
+.piece .minus{width:36px;height:40px;font-size:20px}
+.piece.has{border-color:var(--ink)}
+.note{font-size:13px;color:var(--muted);margin:0}
+h1 .ai{font-family:var(--body);font-weight:400;font-size:14px;color:var(--muted)}
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Talebound block puzzle solver <small class="ai">(AI made)</small></h1>
+    <div id="status" class="status" aria-live="polite"></div>
+  </header>
+
+  <div class="boardwrap"><div id="board" role="img" aria-label="Board"></div></div>
+
+  <div class="bar">
+    <div class="size">Board: 4 rows × 8 columns</div>
+    <span class="spacer"></span>
+    <button class="reset" id="reset">Clear pieces</button>
+  </div>
+
+  <div id="pieces"></div>
+  <p class="note">Pieces are rotated to fit but never mirrored. The board fills in as soon as the piece count matches the board.</p>
+  <p class="note">This page was made with AI. It is a fan tool for the Talebound mode in World of Warcraft and is not affiliated with Blizzard Entertainment.</p>
+</main>
+
+<script>
+const SHAPES = {
+  O:{name:"Square",        cells:[[0,0],[1,0],[0,1],[1,1]]},
+  I:{name:"Line",          cells:[[0,0],[1,0],[2,0],[3,0]]},
+  T:{name:"T",             cells:[[0,0],[1,0],[2,0],[1,1]]},
+  L:{name:"L, pillar left",  cells:[[0,0],[0,1],[0,2],[1,2]]},
+  J:{name:"L, pillar right", cells:[[1,0],[1,1],[1,2],[0,2]]},
+  S:{name:"Skew",          cells:[[1,0],[2,0],[0,1],[1,1]]},
+  Z:{name:"Reverse skew",  cells:[[0,0],[1,0],[1,1],[2,1]]}
+};
+const KEYS = Object.keys(SHAPES);
+
+function orientations(cells){
+  const seen = new Map();
+  let p = cells;
+  for(let k=0;k<4;k++){
+    const s = p.slice().sort((a,b)=>a[1]-b[1]||a[0]-b[0]);
+    const [ox,oy] = s[0];
+    const n = s.map(([x,y])=>[x-ox,y-oy]);
+    seen.set(JSON.stringify(n), n);
+    p = p.map(([x,y])=>[-y,x]);
+  }
+  return [...seen.values()];
+}
+const ORI = {}; KEYS.forEach(k=>ORI[k]=orientations(SHAPES[k].cells));
+
+const rows=4, cols=8;
+let counts = {O:0,I:0,T:4,L:0,J:0,S:2,Z:2};
+try{
+  const saved = JSON.parse(localStorage.getItem("tetro-solver")||"null");
+  if(saved && saved.counts){ KEYS.forEach(k=>counts[k]=saved.counts[k]|0); }
+}catch(e){}
+
+function solve(R,C,cnt){
+  const g = new Array(R*C).fill(null);
+  const left = Object.assign({},cnt);
+  let nodes = 0, gaveUp = false, id = 0;
+  function rec(from){
+    let i = from; while(i<R*C && g[i]!==null) i++;
+    if(i===R*C) return true;
+    if(++nodes>4000000){ gaveUp=true; return false; }
+    const x=i%C, y=(i-x)/C;
+    for(const k of KEYS){
+      if(!left[k]) continue;
+      for(const o of ORI[k]){
+        let ok=true; const idx=[];
+        for(const [dx,dy] of o){
+          const a=x+dx,b=y+dy;
+          if(a<0||a>=C||b>=R||g[b*C+a]!==null){ok=false;break;}
+          idx.push(b*C+a);
+        }
+        if(!ok) continue;
+        const tag={k,id:id++};
+        idx.forEach(j=>g[j]=tag); left[k]--;
+        if(rec(i+1)) return true;
+        if(gaveUp) return false;
+        left[k]++; idx.forEach(j=>g[j]=null);
+      }
+    }
+    return false;
+  }
+  const ok = rec(0);
+  return {ok, gaveUp, grid:g};
+}
+
+const $ = id=>document.getElementById(id);
+const total = ()=>KEYS.reduce((s,k)=>s+counts[k],0);
+
+function drawBoard(grid){
+  const b=$("board"); b.innerHTML="";
+  b.style.gridTemplateColumns=`repeat(${cols},1fr)`;
+  b.style.maxWidth=Math.min(728, cols*84)+"px";
+  for(let y=0;y<rows;y++)for(let x=0;x<cols;x++){
+    const d=document.createElement("div"); d.className="cell";
+    const t = grid && grid[y*cols+x];
+    if(t){
+      const col=`var(--p${t.k})`;
+      d.style.background=col;
+      const same=(a,b2)=>a>=0&&a<cols&&b2>=0&&b2<rows&&grid[b2*cols+a]===t;
+      d.style.borderTopColor   = same(x,y-1)?col:"var(--board)";
+      d.style.borderBottomColor= same(x,y+1)?col:"var(--board)";
+      d.style.borderLeftColor  = same(x-1,y)?col:"var(--board)";
+      d.style.borderRightColor = same(x+1,y)?col:"var(--board)";
+    }
+    b.appendChild(d);
+  }
+}
+
+function icon(k){
+  const c=SHAPES[k].cells, w=Math.max(...c.map(p=>p[0]))+1, h=Math.max(...c.map(p=>p[1]))+1, s=16;
+  const ox=(72-w*s)/2, oy=(54-h*s)/2;
+  return `<svg viewBox="0 0 72 54" aria-hidden="true">`+c.map(([x,y])=>
+    `<rect x="${ox+x*s+1}" y="${oy+y*s+1}" width="${s-2}" height="${s-2}" rx="2" fill="var(--p${k})"/>`).join("")+`</svg>`;
+}
+
+function buildPieces(){
+  $("pieces").innerHTML = KEYS.map(k=>`
+    <div class="piece" id="piece-${k}">
+      ${icon(k)}
+      <div class="name">${SHAPES[k].name}</div>
+      <div class="ctl">
+        <button class="minus" id="minus-${k}" aria-label="Remove one ${SHAPES[k].name}">&minus;</button>
+        <span class="n" id="n-${k}">0</span>
+        <button class="plus" id="plus-${k}" aria-label="Add one ${SHAPES[k].name}">+</button>
+      </div>
+    </div>`).join("");
+  KEYS.forEach(k=>{
+    $("plus-"+k).onclick=()=>{counts[k]++;update();};
+    $("minus-"+k).onclick=()=>{if(counts[k]>0){counts[k]--;update();}};
+  });
+}
+
+function update(){
+  const area=rows*cols, need=area/4, have=total(), st=$("status");
+  const full = Number.isInteger(need) && have>=need;
+  KEYS.forEach(k=>{
+    $("n-"+k).textContent=counts[k];
+    $("plus-"+k).disabled=full || !Number.isInteger(need);
+    $("minus-"+k).disabled=counts[k]===0;
+    $("piece-"+k).classList.toggle("has",counts[k]>0);
+  });
+  st.className="status";
+  let grid=null;
+  if(!Number.isInteger(need)){
+    st.textContent=`${rows}×${cols} has ${area} squares, which fours cannot fill`; st.classList.add("bad");
+  }else if(have<need){
+    st.textContent=`${have} / ${need} pieces`;
+  }else if(have>need){
+    st.textContent=`${have} / ${need} pieces. Remove ${have-need}`; st.classList.add("bad");
+  }else{
+    const r=solve(rows,cols,counts);
+    if(r.ok){ grid=r.grid; st.textContent=`${have} / ${need} pieces. Solved`; st.classList.add("ok"); }
+    else if(r.gaveUp){ st.textContent="Too many combinations to finish"; st.classList.add("bad"); }
+    else{ st.textContent="These pieces cannot fill this board"; st.classList.add("bad"); }
+  }
+  drawBoard(grid);
+  try{localStorage.setItem("tetro-solver",JSON.stringify({rows,cols,counts}));}catch(e){}
+}
+
+$("reset").onclick=()=>{KEYS.forEach(k=>counts[k]=0);update();};
+
+buildPieces();
+update();
+</script>
+</body>
+</html>
