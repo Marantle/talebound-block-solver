@@ -38,6 +38,9 @@ h1{font-family:var(--display);font-weight:600;font-size:26px;margin:0;text-wrap:
 .boardwrap{background:var(--board);border:1px solid var(--line);border-radius:10px;padding:12px}
 #board{display:grid;width:100%;margin:0 auto}
 .cell{aspect-ratio:1;background:var(--slot);border:2px solid var(--board)}
+.cell.off{visibility:hidden}
+.shape{padding:4px 12px;font-size:14px}
+.shape[aria-pressed="true"]{background:var(--accent);border-color:var(--accent);color:var(--panel)}
 .bar{display:flex;flex-wrap:wrap;align-items:center;gap:12px 24px}
 .size{display:flex;align-items:center;gap:8px;color:var(--muted);font-size:14px}
 .size b{font-family:var(--display);font-weight:500;color:var(--ink);min-width:2ch;text-align:center;font-variant-numeric:tabular-nums}
@@ -71,7 +74,7 @@ h1 .ai{font-family:var(--body);font-weight:400;font-size:14px;color:var(--muted)
   <div class="boardwrap"><div id="board" role="img" aria-label="Board"></div></div>
 
   <div class="bar">
-    <div class="size">Board: 4 rows × 8 columns</div>
+    <div class="size" id="shapes">Board:</div>
     <span class="spacer"></span>
     <button class="reset" id="reset">Clear pieces</button>
   </div>
@@ -107,15 +110,42 @@ function orientations(cells){
 }
 const ORI = {}; KEYS.forEach(k=>ORI[k]=orientations(SHAPES[k].cells));
 
-const rows=4, cols=8;
+// the two boards seen so far, # is a square to fill
+const BOARDS = {
+  rect:{name:"4 × 8", map:[
+    "########",
+    "########",
+    "########",
+    "########"]},
+  cross:{name:"8 × 8 cross", map:[
+    "..####..",
+    "..####..",
+    "########",
+    "########",
+    "########",
+    "########",
+    "..####..",
+    "..####.."]}
+};
+const HOLE = {};
+let board, rows, cols, open;
+function setBoard(k){
+  board=k;
+  const m=BOARDS[k].map;
+  rows=m.length; cols=m[0].length;
+  open=[...m.join("")].map(c=>c==="#");
+}
+
 let counts = {O:0,I:0,T:4,L:0,J:0,S:2,Z:2};
+setBoard("rect");
 try{
   const saved = JSON.parse(localStorage.getItem("tetro-solver")||"null");
   if(saved && saved.counts){ KEYS.forEach(k=>counts[k]=saved.counts[k]|0); }
+  if(saved && BOARDS[saved.board]) setBoard(saved.board);
 }catch(e){}
 
 function solve(R,C,cnt){
-  const g = new Array(R*C).fill(null);
+  const g = open.map(o=>o?null:HOLE);
   const left = Object.assign({},cnt);
   let nodes = 0, gaveUp = false, id = 0;
   function rec(from){
@@ -154,9 +184,10 @@ function drawBoard(grid){
   b.style.gridTemplateColumns=`repeat(${cols},1fr)`;
   b.style.maxWidth=Math.min(728, cols*84)+"px";
   for(let y=0;y<rows;y++)for(let x=0;x<cols;x++){
-    const d=document.createElement("div"); d.className="cell";
+    const d=document.createElement("div");
+    d.className = open[y*cols+x] ? "cell" : "cell off";
     const t = grid && grid[y*cols+x];
-    if(t){
+    if(t && t!==HOLE){
       const col=`var(--p${t.k})`;
       d.style.background=col;
       const same=(a,b2)=>a>=0&&a<cols&&b2>=0&&b2<rows&&grid[b2*cols+a]===t;
@@ -194,7 +225,8 @@ function buildPieces(){
 }
 
 function update(){
-  const area=rows*cols, need=area/4, have=total(), st=$("status");
+  const area=open.filter(Boolean).length, need=area/4, have=total(), st=$("status");
+  document.querySelectorAll(".shape").forEach(b=>b.setAttribute("aria-pressed",b.dataset.k===board));
   const full = Number.isInteger(need) && have>=need;
   KEYS.forEach(k=>{
     $("n-"+k).textContent=counts[k];
@@ -217,10 +249,16 @@ function update(){
     else{ st.textContent="These pieces cannot fill this board"; st.classList.add("bad"); }
   }
   drawBoard(grid);
-  try{localStorage.setItem("tetro-solver",JSON.stringify({rows,cols,counts}));}catch(e){}
+  try{localStorage.setItem("tetro-solver",JSON.stringify({board,counts}));}catch(e){}
 }
 
 $("reset").onclick=()=>{KEYS.forEach(k=>counts[k]=0);update();};
+for(const k in BOARDS){
+  const b=document.createElement("button");
+  b.className="shape"; b.dataset.k=k; b.textContent=BOARDS[k].name;
+  b.onclick=()=>{setBoard(k);update();};
+  $("shapes").appendChild(b);
+}
 
 buildPieces();
 update();
